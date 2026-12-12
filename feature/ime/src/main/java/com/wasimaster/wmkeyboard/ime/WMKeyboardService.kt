@@ -8663,35 +8663,17 @@ open class WMKeyboardService : InputMethodService() {
     /** The keyboard floats in the orientation it is held in right now. */
     private fun floatingNow(): Boolean = _uiState.value.settings.floatingFor(landscapeNow())
 
-    /**
-     * Best-effort detection of a floating/freeform input target. Android gives
-     * an IME no public API for the target window's mode, so this reflects into
-     * WindowManagerGlobal's view roots and treats any non-fullscreen windowing
-     * mode as floating (Huawei/EMUI pop-up windows use modes 100-102, freeform
-     * is 5). Returns false on any failure, so it can only ever simplify the
-     * window handling, never break the normal full-screen path.
+        /**
+     * Huawei/EMUI (and HarmonyOS's Android base) mis-handle the full-height
+     * IME window and the top preview band over floating windows: the window
+     * ends up overlaying the app's floating window, capturing its touches and
+     * freezing it, and the band makes floating apps dodge the whole frame
+     * (#1297, #1347). Both are off by default on Huawei, but a stored setting
+     * can override that default, so force the plain wrap-content window and no
+     * headroom band on these devices regardless of the saved settings.
      */
-    private fun targetWindowIsFreeform(): Boolean {
-        return try {
-            val wmg = Class.forName("android.view.WindowManagerGlobal")
-            val instance = wmg.getMethod("getInstance").invoke(null)
-            val rootsField = wmg.getDeclaredField("mRoots").apply { isAccessible = true }
-            @Suppress("UNCHECKED_CAST")
-            val roots = rootsField.get(instance) as? List<Any?> ?: return false
-            roots.any { root ->
-                if (root == null) return@any false
-                try {
-                    val mode = root.javaClass.getMethod("getWindowMode").invoke(root) as? Int
-                    // 1 = WINDOWING_MODE_FULLSCREEN, 0 = undefined. Anything else is floating/split.
-                    mode != null && mode != 0 && mode != 1
-                } catch (_: Throwable) {
-                    false
-                }
-            }
-        } catch (_: Throwable) {
-            false
-        }
-    }
+    private fun isHuaweiDevice(): Boolean =
+        android.os.Build.MANUFACTURER.orEmpty().equals("HUAWEI", ignoreCase = true)
 
     /**
      * The keep-on-screen tool; the Layout screen's row writes the same
@@ -8811,7 +8793,7 @@ open class WMKeyboardService : InputMethodService() {
             // app, not keyboard. Both insets, so the app resizes to the board
             // and a tap in a band reaches it — the touchable inset follows
             // the visible one by default.
-            val headroom = if (targetWindowIsFreeform()) 0 else windowHeadroomPx
+            val headroom = if (isHuaweiDevice()) 0 else windowHeadroomPx
             if (headroom > 0) {
                 outInsets.contentTopInsets += headroom
                 outInsets.visibleTopInsets += headroom
@@ -9034,7 +9016,7 @@ open class WMKeyboardService : InputMethodService() {
     private fun fitImeWindowHeight(win: android.view.Window) {
         if (imeWindowPlatformSized) return
         try {
-            val height = if (targetWindowIsFreeform()) {
+            val height = if (isHuaweiDevice()) {
                 android.view.ViewGroup.LayoutParams.WRAP_CONTENT
             } else if (windowBlurring && !privacyShade.showing) {
                 android.view.ViewGroup.LayoutParams.WRAP_CONTENT
